@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>NO, I'M NOT A HUMAN // FULL 3D EDITION</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+body{background:#080404;color:#e8dfd1;font:bold 13px monospace;overflow:hidden;cursor:crosshair}
+#c{width:100vw;height:100vh;image-rendering:pixelated;display:block}
+#ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:10px}
+.top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.box{background:#120808e6;border:2px solid #8a1c1c;padding:6px 10px;pointer-events:auto}
+#xh{position:fixed;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #e8dfd1;border-radius:50%;pointer-events:none}
+#prompt{align-self:center;background:#000d;border:2px solid #ffcc00;color:#ffcc00;padding:6px 14px;font-size:15px;display:none}
+#modal{position:fixed;inset:0;background:#000d;display:none;justify-content:center;align-items:center;z-index:20;pointer-events:auto}
+.card{background:#160b0b;border:3px solid #a82020;width:580px;max-width:95vw;padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 0 30px #000}
+.p-row{display:flex;gap:15px;align-items:center}
+#portrait{border:2px solid #555;background:#0a0505;image-rendering:pixelated;flex-shrink:0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+button{background:#521010;border:2px solid #d43535;color:#fff;padding:6px 11px;font:inherit;cursor:pointer}
+button:hover{background:#8a1c1c}
+button:disabled{opacity:.4;cursor:not-allowed}
+#end{position:fixed;inset:0;background:#000f;display:none;flex-direction:column;justify-content:center;align-items:center;gap:15px;z-index:30;text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="xh"></div>
+<div id="ui">
+  <div class="top">
+    <div class="box">ДЕНЬ: <b id="day">1</b>/7 | <b id="time" style="color:#ffcc00">ДЕНЬ</b> | ЭНЕРГИЯ: <b id="en">3</b>/3</div>
+    <div class="box">ЖИЛЬЦЫ: <b id="cnt">0</b> | ПАТРОНЫ: <b id="ammo">3</b> | КОНЦОВОК: <b id="ends-cnt">0</b>/10</div>
+  </div>
+  <div id="prompt">[E] ВЗАИМОДЕЙСТВОВАТЬ</div>
+  <div class="box" style="align-self:center;font-size:11px;color:#aaa">WASD: ХОДИТЬ • МЫШЬ ИЛИ СТРЕЛКИ: ПОВОРОТ • E: ВЗАИМОДЕЙСТВИЕ • КРАСНАЯ: ДВЕРЬ • ГОЛУБАЯ: ТВ • ЗЕЛЁНАЯ: ПОДВАЛ</div>
+</div>
+
+<div id="modal">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;border-bottom:1px solid #444;padding-bottom:6px">
+      <b id="m-title" style="color:#ffcc00;font-size:16px">ОБЪЕКТ</b>
+      <button onclick="closeModal()">ЗАКРЫТЬ [ESC]</button>
+    </div>
+    <div class="p-row">
+      <canvas id="portrait" width="110" height="130"></canvas>
+      <div id="m-text" style="line-height:1.45;font-size:13px"></div>
+    </div>
+    <div id="m-result" style="background:#0a0404;border-left:3px solid #ffcc00;padding:8px;color:#ffcc00;display:none"></div>
+    <div class="btns" id="m-btns"></div>
+  </div>
+</div>
+
+<div id="end">
+  <div style="color:#ffcc00;font-size:14px" id="end-num">КОНЦОВКА #1</div>
+  <h1 id="end-t" style="font-size:30px;color:#f33">КОНЕЦ ИГРЫ</h1>
+  <p id="end-d" style="max-width:540px;font-size:15px;line-height:1.5"></p>
+  <p id="end-list" style="max-width:540px;font-size:12px;color:#888"></p>
+  <button onclick="resetGame()">ИГРАТЬ СНОВА (СОХРАНИТЬ ПРОГРЕСС КОНЦОВОК) ↺</button>
+</div>
+<script>
+const G=i=>document.getElementById(i),cv=G('c'),g=cv.getContext('2d');
+let W=cv.width=Math.max(320,innerWidth/2|0),H=cv.height=Math.max(200,innerHeight/2|0);
+window.onresize=()=>{W=cv.width=Math.max(320,innerWidth/2|0);H=cv.height=Math.max(200,innerHeight/2|0)};
+
+// Надёжная карта дома 14x14 (1-стена, 2-Входная дверь, 3-Телевизор, 4-Подвал, 0-пол)
+const RAW_MAP=[
+  "11111111111111",
+  "10000010000001",
+  "10000010000001",
+  "10000000000001",
+  "10000010000001",
+  "10000011110111",
+  "20000000000004",
+  "10000011110111",
+  "10000010000001",
+  "10000000000001",
+  "10000010000001",
+  "10000010000001",
+  "10030010000001",
+  "11111111111111"
+];
+const MAP=RAW_MAP.map(row=>row.split('').map(Number));
+
+const POOL=[
+  {id:1,name:'Бледный сосед',vis:true,cult:false,skin:'#d8d4ce',hair:'#222',
+   intro:'"Пусти... Солнце сжигает кожу снаружи. Я просто пережду в углу."',
+   teeth:'Идеально ровные, неестественно белые зубы.',nails:'Под ногтями чёрная земля.',eyes:'Белки глаз налиты кровью, зрачки не двигаются.'},
+  {id:2,name:'Уставшая женщина',vis:false,cult:false,skin:'#cfa98e',hair:'#5a3520',
+   intro:'"Пожалуйста, откройте! Мой дом сгорел, мне больше некуда идти."',
+   teeth:'Обычные зубы, сбоку не хватает одного коренного.',nails:'Чистые короткие ногти.',eyes:'Красные от слёз, зрачки живые.'},
+  {id:3,name:'Человек в плаще',vis:true,cult:false,skin:'#bfa896',hair:'#151515',
+   intro:'"Я заплачу, только впусти меня до рассвета."',
+   teeth:'Слишком много зубов, как фарфоровые.',nails:'Пальцы неестественно длинные.',eyes:'Стеклянный взгляд, он ни разу не моргнул.'},
+  {id:4,name:'Старик с ключом',vis:false,cult:false,hasKey:true,skin:'#c29c82',hair:'#999',
+   intro:'"Сынок, на улице твари. Не оставляй старика на пороге. У меня есть кое-что полезное."',
+   teeth:'Старые зубы с металлическими коронками.',nails:'Пожелтевшие от табака ногти.',eyes:'Старческие слезящиеся глаза.'},
+  {id:5,name:'Улыбчивый парень',vis:true,cult:false,skin:'#d4baa6',hair:'#6e4e2a',
+   intro:'"Какая жуткая ночка, правда? Дай зайти погреться!"',
+   teeth:'Ослепительно белая, широкая улыбка.',nails:'Под ногтями свежая земля.',eyes:'Улыбка не сходит с лица даже при вопросах.'},
+  {id:6,name:'Медсестра',vis:false,cult:false,skin:'#d9b49c',hair:'#3b281c',
+   intro:'"Больницу эвакуировали... Я могу помочь раненым, впусти!"',
+   teeth:'Неровный прикус, один зуб сколот.',nails:'Стерильно чистые ногти.',eyes:'Усталый, живой взгляд.'},
+  {id:7,name:'Пророк Секты',vis:false,cult:true,skin:'#b8a290',hair:'#1a1a1a',
+   intro:'"Солнце очистит этот мир! Впусти меня, и мы вместе встретим рассвет истины."',
+   teeth:'Обычные человеческие зубы.',nails:'Чистые ногти, ладони в саже.',eyes:'Безумный фанатичный блеск в глазах.'},
+  {id:8,name:'Девушка в шарфе',vis:true,cult:false,skin:'#e0d5cc',hair:'#4a2c18',
+   intro:'"Там за мной кто-то гнался... Прошу, запри дверь за мной!"',
+   teeth:'Идеально белые зубы без единой трещинки.',nails:'Тёмная грязь под ногтями.',eyes:'Не моргает, смотрит прямо в душу.'}
+];
+
+const NEWS=[
+  'ДЕНЬ 1: У "Гостей" неестественно белые, идеальные зубы!',
+  'ДЕНЬ 2: "Гости" вылезают из-под земли — проверяйте ГРЯЗЬ ПОД НОГТЯМИ!',
+  'ДЕНЬ 3: Обращайте внимание на ГЛАЗА — мимики не моргают и имеют красные белки!',
+  'ДЕНЬ 4: Ожидаются рейды инспекторов КЧС (FEMA). Не сопротивляйтесь властям!',
+  'ДЕНЬ 5: В городе замечен БЛЕДНЫЙ ЧЕЛОВЕК. Никогда не говорите ему, что вы один!',
+  'ДЕНЬ 6: Вооружённые линчеватели ищут заражённых. Берегите энергию для самозащиты!',
+  'ДЕНЬ 7: Пик солнечной активности сегодня ночью. Осталось пережить последний рассвет!'
+];
+
+const SPOTS=[{x:8.5,y:2.5},{x:11.5,y:2.5},{x:8.5,y:10.5},{x:11.5,y:10.5},{x:3.5,y:2.5}];
+let unlockedEnds=new Set(JSON.parse(localStorage.getItem('ninh_ends')||'[]'));
+let st,pl,keys={},modalOpen=false,targetObj=null,ac;
+
+function resetGame(){
+  G('end').style.display='none';
+  st={day:1,night:false,en:3,ammo:3,guests:[],queue:[...POOL].sort(()=>Math.random()-.5),
+      doorEvent:null,innocentKills:0,hasBasementKey:false,femaVisited:false,vigilanteVisited:false};
+  pl={x:2.5,y:6.5,dirX:1,dirY:0,planeX:0,planeY:0.66};
+  updateUI();
+  openModal('ДЕНЬ 1 // НАЧАЛО','Снаружи смертельное солнце и "Гости".<br><br>• <b>Голубая стена</b> — Телевизор (новости и переход к ночи).<br>• <b>Красная стена</b> — Входная дверь.<br>• <b>Зелёная стена в спальне</b> — Дверь в подвал (нужен ключ от жильцов).',[],null);
+}
+
+function sfx(freq,type,dur,vol=0.15){
+  try{
+    if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();
+    if(ac.state=='suspended')ac.resume();
+    let o=ac.createOscillator(),gn=ac.createGain();
+    o.type=type;o.frequency.value=freq;gn.gain.setValueAtTime(vol,ac.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.001,ac.currentTime+dur);
+    o.connect(gn);gn.connect(ac.destination);o.start();o.stop(ac.currentTime+dur);
+  }catch(e){}
+}
+
+function rotatePlayer(a){
+  let ox=pl.dirX,op=pl.planeX;
+  pl.dirX=pl.dirX*Math.cos(a)-pl.dirY*Math.sin(a);
+  pl.dirY=ox*Math.sin(a)+pl.dirY*Math.cos(a);
+  pl.planeX=pl.planeX*Math.cos(a)-pl.planeY*Math.sin(a);
+  pl.planeY=op*Math.sin(a)+pl.planeY*Math.cos(a);
+}
+
+window.onkeydown=e=>{
+  keys[e.code]=true;
+  if(e.code=='Escape'&&modalOpen)closeModal();
+  if(e.code=='KeyE'&&!modalOpen&&targetObj)interact(targetObj);
+};
+window.onkeyup=e=>keys[e.code]=false;
+cv.onclick=()=>{if(!modalOpen)cv.requestPointerLock()};
+document.onmousemove=e=>{
+  if(document.pointerLockElement===cv&&!modalOpen)rotatePlayer(-e.movementX*0.003);
+};
+function drawPortrait(p,mode='normal'){
+  let c=G('portrait'),cx=c.getContext('2d');
+  cx.fillStyle='#0a0505';cx.fillRect(0,0,110,130);
+  if(!p){cx.fillStyle='#152238';cx.fillRect(10,15,90,75);cx.fillStyle='#0f6';cx.fillText('TV / SYSTEM',22,55);return;}
+  if(p.special=='pale'){
+    cx.fillStyle='#f0f0f0';cx.fillRect(28,15,54,75);
+    cx.fillStyle='#000';cx.fillRect(38,40,12,12);cx.fillRect(60,40,12,12);
+    cx.fillRect(36,68,38,14);cx.fillStyle='#fff';cx.fillRect(38,70,34,10);return;
+  }
+  if(p.special=='fema'){
+    cx.fillStyle='#2a3b2a';cx.fillRect(22,12,66,85);
+    cx.fillStyle='#ffcc00';cx.fillRect(34,36,42,20);cx.fillStyle='#000';cx.fillText('FEMA',42,50);return;
+  }
+  cx.fillStyle=p.hair;cx.fillRect(25,12,60,35);
+  cx.fillStyle=p.skin;cx.fillRect(30,22,50,65);
+  cx.fillStyle='#222';cx.fillRect(20,87,70,43);
+  cx.fillStyle=(mode=='eyes'&&p.vis)?'#f00':'#fff';
+  cx.fillRect(38,42,12,8);cx.fillRect(60,42,12,8);
+  cx.fillStyle='#000';cx.fillRect(42,44,4,4);cx.fillRect(64,44,4,4);
+  if(mode=='teeth'){
+    cx.fillStyle='#000';cx.fillRect(38,64,34,14);
+    cx.fillStyle=p.vis?'#ffffff':'#d9c589';cx.fillRect(40,66,30,10);
+  }else{cx.fillStyle='#3a1515';cx.fillRect(42,68,26,4);}
+  if(mode=='nails'){
+    cx.fillStyle=p.skin;cx.fillRect(28,85,20,35);cx.fillRect(62,85,20,35);
+    cx.fillStyle=p.vis?'#111':'#e8c5b0';
+    cx.fillRect(30,82,4,5);cx.fillRect(36,82,4,5);cx.fillRect(42,82,4,5);
+    cx.fillRect(64,82,4,5);cx.fillRect(70,82,4,5);cx.fillRect(76,82,4,5);
+  }
+}
+
+function updateUI(){
+  G('day').innerText=st.day;
+  G('time').innerText=st.night?'НОЧЬ (СТУК В ДВЕРЬ)':'ДЕНЬ (ОСМОТР)';
+  G('time').style.color=st.night?'#ff4444':'#ffcc00';
+  G('en').innerText=st.en;
+  G('cnt').innerText=st.guests.length;
+  G('ammo').innerText=st.ammo;
+  G('ends-cnt').innerText=unlockedEnds.size;
+}
+
+function openModal(title,text,buttons,guest=null,mode='normal'){
+  modalOpen=true;document.exitPointerLock();
+  G('m-title').innerText=title;G('m-text').innerHTML=text;
+  G('m-result').style.display='none';
+  let bDiv=G('m-btns');bDiv.innerHTML='';
+  buttons.forEach(b=>{
+    let btn=document.createElement('button');btn.innerText=b.t;
+    if(b.dis)btn.disabled=true;btn.onclick=b.fn;bDiv.appendChild(btn);
+  });
+  drawPortrait(guest,mode);
+  G('modal').style.display='flex';
+}
+function closeModal(){modalOpen=false;G('modal').style.display='none';}
+
+function prepareNightEvent(){
+  st.night=true;sfx(85,'sawtooth',0.4);
+  if(st.day===3||st.day===5){
+    st.doorEvent={type:'pale',special:'pale'};
+  }else if(st.day===4&&!st.femaVisited){
+    st.femaVisited=true;st.doorEvent={type:'fema',special:'fema'};
+  }else if(st.day===6&&!st.vigilanteVisited){
+    st.vigilanteVisited=true;st.doorEvent={type:'vigilante',skin:'#b5937b',hair:'#333'};
+  }else{
+    let gObj=st.queue.pop()||POOL[Math.floor(Math.random()*POOL.length)];
+    st.doorEvent={type:'guest',data:gObj};
+  }
+  updateUI();closeModal();
+}
+
+function interact(obj){
+  if(obj.type=='tv'){
+    openModal('ТЕЛЕВИЗОР // ЭКСТРЕННЫЕ НОВОСТИ',
+      `<b>СВОДКА:</b><br>${NEWS[(st.day-1)%NEWS.length]}<br><br><i>Осмотрите жильцов за энергию, затем дождитесь ночи.</i>`,
+      [{t:'ДОЖДАТЬСЯ НОЧИ (К ДВЕРИ)',dis:st.night,fn:prepareNightEvent}],null);
+  }
+  else if(obj.type=='basement'){
+    if(!st.hasBasementKey){
+      openModal('ДВЕРЬ В ПОДВАЛ','Тяжёлая стальная дверь заперта на замок. Возможно, у кого-то из жильцов есть ключ (поговорите с ними).',[],null);
+    }else{
+      openModal('ДВЕРЬ В ПОДВАЛ','Ключ подошёл! Вы можете спуститься в герметичный бункер и переждать катаклизм с жильцами.',
+        [{t:'СПУСТИТЬСЯ В БУНКЕР (КОНЦОВКА)',fn:()=>triggerEnd(7,'СПАСЕНИЕ ПОД ЗЕМЛЁЙ','Вы открыли подвал найденным ключом и укрылись там до окончания солнечной катастрофы.')}],null);
+    }
+  }
+  else if(obj.type=='door'){
+    if(!st.night){
+      openModal('ВХОДНАЯ ДВЕРЬ','Снаружи слепящее смертельное солнце.',
+        [{t:'ВЫЙТИ НА УЛИЦУ ДНЁМ',fn:()=>triggerEnd(10,'ИСПЕПЕЛЕНИЕ СОЛНЦЕМ','Вы открыли дверь под палящим небом. Вспышка превратила вас в пепел за секунду.')}],null);
+      return;
+    }
+    let ev=st.doorEvent;
+    if(ev.type=='pale'){
+      openModal('СТУК В ДВЕРЬ: БЛЕДНЫЙ ЧЕЛОВЕК',
+        'В глазке стоит неестественно высокий, абсолютно белый человек с чёрными глазами.<br><br><b>"Я знаю, что ты там. Скажи честно... ТЫ ОДИН?"</b>',
+        [
+          {t:'"НЕТ, В ДОМЕ ЕСТЬ ЛЮДИ"',fn:()=>{
+            if(st.guests.length===0)triggerEnd(3,'ЖЕРТВА БЛЕДНОГО ЧЕЛОВЕКА','Вы соврали. Он почувствовал пустоту в доме, выбил дверь и улыбнулся...');
+            else nextMorning();
+          }},
+          {t:'"ДА, Я ОДИН"',fn:()=>triggerEnd(3,'ЖЕРТВА БЛЕДНОГО ЧЕЛОВЕКА','"Как жаль..." — прошептал он, легко выдавив дубовую дверь.')},
+          {t:'ВПУСТИТЬ ЕГО',fn:()=>triggerEnd(3,'ЖЕРТВА БЛЕДНОГО ЧЕЛОВЕКА','Вы сами открыли дверь существу, которое не должно было войти.')}
+        ],ev);
+    }else if(ev.type=='fema'){
+      openModal('РЕЙД ИНСПЕКТОРОВ КЧС (FEMA)',
+        'Люди в жёлтых костюмах химзащиты стучат прикладами:<br><b>"По приказу штаба мы изымаем одного жильца на карантин!"</b>',
+        [
+          {t:'ПОДЧИНИТЬСЯ (ОТДАТЬ ЖИЛЬЦА)',fn:()=>{if(st.guests.length>0)st.guests.pop();nextMorning();}},
+          {t:'ОТКРЫТЬ ОГОНЬ ПО КЧС',fn:()=>triggerEnd(6,'ЛИКВИДИРОВАН КЧС','Вы подняли дробовик на бойцов карантина. Очередь из автоматов оборвала вашу жизнь.')}
+        ],ev);
+    }else if(ev.type=='vigilante'){
+      openModal('НОЧНОЙ ЛИНЧЕВАТЕЛЬ',
+        'На пороге стоит человек с ружьём:<br><b>"Покажи руки и зубы! Докажи, что ты не Гость! (Нужно 2 энергии)"</b>',
+        [
+          {t:'ПОКАЗАТЬ РУКИ И ЗУБЫ (-2 ЭН.)',dis:st.en<2,fn:()=>{st.en=0;nextMorning();}},
+          {t:'ОТКАЗАТЬСЯ / НЕТ ЭНЕРГИИ',fn:()=>triggerEnd(8,'СУД ЛИНЧЕВАТЕЛЯ','У вас не хватило сил доказать свою человечность. Охотник спустил курок.')}
+        ],ev);
+    }else{
+      let p=ev.data;
+      openModal(`СТУК В ДВЕРЬ: ${p.name.toUpperCase()}`,
+        `${p.intro}<br><br><i>В доме людей: ${st.guests.length}/5.</i>`,
+        [
+          {t:'ВПУСТИТЬ В ДОМ',dis:st.guests.length>=5,fn:()=>{
+            let spot=SPOTS.find(s=>!st.guests.some(g=>g.x==s.x&&g.y==s.y))||SPOTS;
+            st.guests.push({...p,x:spot.x,y:spot.y});nextMorning();
+          }},
+          {t:'ПРОГНАТЬ',fn:()=>nextMorning()}
+        ],p);
+    }
+  }
+  else if(obj.type=='guest'){
+    let p=obj.data;
+    openModal(`ЖИЛЕЦ: ${p.name.toUpperCase()}`,
+      `Сидит в комнате и ждёт рассвета. Энергия: <b>${st.en}</b>`,
+      [
+        {t:'ОСМОТРЕТЬ ЗУБЫ (-1 ЭН.)',dis:st.en<=0,fn:()=>{st.en--;updateUI();drawPortrait(p,'teeth');showRes(p.teeth);}},
+        {t:'ОСМОТРЕТЬ НОГТИ (-1 ЭН.)',dis:st.en<=0,fn:()=>{st.en--;updateUI();drawPortrait(p,'nails');showRes(p.nails);}},
+        {t:'ПРОВЕРИТЬ ГЛАЗА (-1 ЭН.)',dis:st.en<=0,fn:()=>{st.en--;updateUI();drawPortrait(p,'eyes');showRes(p.eyes);}},
+        {t:'ПОГОВОРИТЬ (-1 ЭН.)',dis:st.en<=0,fn:()=>{
+          st.en--;updateUI();
+          if(p.hasKey&&!st.hasBasementKey){st.hasBasementKey=true;showRes('Он отдал вам старый Ключ от подвала! Теперь можно открыть зелёную дверь в спальне.');}
+          else showRes('Он шёпотом просит никому больше не открывать дверь.');
+        }},
+        {t:`ВЫСТРЕЛИТЬ (${st.ammo})`,dis:st.ammo<=0,fn:()=>{
+          st.ammo--;sfx(60,'square',0.5,0.3);
+          st.guests=st.guests.filter(x=>x!==p);
+          if(!p.vis)st.innocentKills++;
+          updateUI();
+          if(st.innocentKills>=3){
+            triggerEnd(5,'БЕЗУМИЕ И ПАРАНОЙЯ','Вы застрелили слишком много невиновных людей. Глядя в зеркало, вы поняли, что настоящим монстром в доме были вы.');
+          }else{
+            openModal('ВЫСТРЕЛ',p.vis?'Тело рассыпалось в пепел — ЭТО БЫЛ "ГОСТЬ"!':'Он упал замертво... Это был обычный человек.',[],null);
+          }
+        }}
+      ],p);
+  }
+}
+
+function showRes(txt){let r=G('m-result');r.innerText=txt;r.style.display='block';}
+
+function nextMorning(){
+  closeModal();st.night=false;st.day++;st.en=3;
+  let visitor=st.guests.find(x=>x.vis);
+  let human=st.guests.find(x=>!x.vis);
+  if(visitor){
+    if(human){
+      st.guests=st.guests.filter(x=>x!==human);updateUI();
+      openModal('УТРО // ТРАГЕДИЯ',`Ночью погиб жилец (<b>${human.name}</b>). В доме прячется "Гость"!`,[],null);
+    }else{
+      triggerEnd(4,'ТИХАЯ СМЕРТЬ ВО СНЕ',`В доме не осталось людей. Ночью "${visitor.name}" сбросил маскировку и напал на вас.`);return;
+    }
+  }else if(st.day>7){
+    if(st.guests.some(x=>x.cult))triggerEnd(9,'РИТУАЛ СЕКТЫ ПРОРОКА','На седьмой рассвет Пророк провёл обряд. Вы шагнули навстречу солнцу, приняв новую веру.');
+    else if(st.guests.length===0)triggerEnd(2,'ВЫЖИВШИЙ ОДИНОЧКА','Вы пережили 7 дней, но остались в пустом доме совершенно один среди мёртвого города.');
+    else triggerEnd(1,'ВЫЖИВАНИЕ СРЕДИ ЛЮДЕЙ','Вы распознали всех мимиков и сохранили жизни обычных людей до конца катаклизма!');
+    return;
+  }else{
+    openModal(`УТРО // ДЕНЬ ${st.day}`,'Ночь прошла тихо. Включите телевизор, чтобы узнать новые сводки.',[],null);
+  }
+  updateUI();
+}
+
+function triggerEnd(num,title,desc){
+  unlockedEnds.add(num);
+  localStorage.setItem('ninh_ends',JSON.stringify([...unlockedEnds]));
+  updateUI();
+  modalOpen=true;document.exitPointerLock();
+  G('end-num').innerText=`КОНЦОВКА #${num} ИЗ 10 (ОТКРЫТО: ${unlockedEnds.size}/10)`;
+  G('end-t').innerText=title;
+  G('end-t').style.color=(num===1||num===7)?'#0f6':'#f33';
+  G('end-d').innerText=desc;
+  G('end-list').innerText='Открытые номера концовок: '+[...unlockedEnds].sort((a,b)=>a-b).join(', ');
+  G('end').style.display='flex';
+}
+
+function loop(){
+  if(!modalOpen){
+    let sp=0.055,nx=pl.x,ny=pl.y;
+    if(keys['KeyW']){nx+=pl.dirX*sp;ny+=pl.dirY*sp;}
+    if(keys['KeyS']){nx-=pl.dirX*sp;ny-=pl.dirY*sp;}
+    if(keys['KeyA']){nx-=pl.planeX*sp;ny-=pl.planeY*sp;}
+    if(keys['KeyD']){nx+=pl.planeX*sp;ny+=pl.planeY*sp;}
+    if(keys['ArrowLeft'])rotatePlayer(0.04);
+    if(keys['ArrowRight'])rotatePlayer(-0.04);
+    if(MAP[nx|0][pl.y|0]===0)pl.x=nx;
+    if(MAP[pl.x|0][ny|0]===0)pl.y=ny;
+  }
+  g.fillStyle=st.night?'#05050a':'#1a120b';g.fillRect(0,0,W,H/2);
+  g.fillStyle='#140e0a';g.fillRect(0,H/2,W,H/2);
+
+  let zBuf=new Float32Array(W);
+  for(let x=0;x<W;x++){
+    let cx=2*x/W-1,rx=pl.dirX+pl.planeX*cx,ry=pl.dirY+pl.planeY*cx;
+    let mx=pl.x|0,my=pl.y|0,dx=Math.abs(1/rx),dy=Math.abs(1/ry);
+    let sx,sy,sdx,sdy,hit=0,side=0;
+    if(rx<0){sx=-1;sdx=(pl.x-mx)*dx}else{sx=1;sdx=(mx+1-pl.x)*dx}
+    if(ry<0){sy=-1;sdy=(pl.y-my)*dy}else{sy=1;sdy=(my+1-pl.y)*dy}
+    while(!hit){
+      if(sdx<sdy){sdx+=dx;mx+=sx;side=0}else{sdy+=dy;my+=sy;side=1}
+      hit=MAP[mx][my];
+    }
+    let dist=side==0?sdx-dx:sdy-dy;zBuf[x]=dist;
+    let lh=(H/dist)|0,y0=Math.max(0,-lh/2+H/2),y1=Math.min(H-1,lh/2+H/2);
+    let sh=Math.max(15,(200-dist*20)*(side?0.7:1))|0;
+    g.fillStyle=hit==2?`rgb(${sh},30,30)`:hit==3?`rgb(30,${sh},${sh})`:hit==4?`rgb(30,${sh},40)`:`rgb(${sh},${sh*.85|0},${sh*.75|0})`;
+    g.fillRect(x,y0,1,y1-y0);
+  }
+
+  let sorted=[...st.guests].sort((a,b)=>((pl.x-b.x)**2+(pl.y-b.y)**2)-((pl.x-a.x)**2+(pl.y-a.y)**2));
+  for(let p of sorted){
+    let sx=p.x-pl.x,sy=p.y-pl.y,inv=1/(pl.planeX*pl.dirY-pl.dirX*pl.planeY);
+    let tx=inv*(pl.dirY*sx-pl.dirX*sy),ty=inv*(-pl.planeY*sx+pl.planeX*sy);
+    if(ty>0.2){
+      let scrX=((W/2)*(1+tx/ty))|0,sh=Math.abs((H/ty)|0),sw=(sh*0.5)|0;
+      let x0=scrX-sw/2|0,y0=H/2-sh/3|0;
+      for(let stripe=Math.max(0,x0);stripe<Math.min(W,x0+sw);stripe++){
+        if(ty<zBuf[stripe]){
+          g.fillStyle=p.cult?'#3a153a':'#2b1d1d';g.fillRect(stripe,y0+sh*0.3,1,sh*0.55);
+          g.fillStyle=p.skin;g.fillRect(stripe,y0,1,sh*0.3);
+        }
+      }
+    }
+  }
+
+  targetObj=null;
+  let lookX=(pl.x+pl.dirX*1.4)|0,lookY=(pl.y+pl.dirY*1.4)|0;
+  if(MAP[lookX]&&MAP[lookX][lookY]==2)targetObj={type:'door'};
+  else if(MAP[lookX]&&MAP[lookX][lookY]==3)targetObj={type:'tv'};
+  else if(MAP[lookX]&&MAP[lookX][lookY]==4)targetObj={type:'basement'};
+  else{
+    let near=st.guests.find(p=>Math.hypot(p.x-(pl.x+pl.dirX),p.y-(pl.y+pl.dirY))<1.1);
+    if(near)targetObj={type:'guest',data:near};
+  }
+  G('prompt').style.display=targetObj?'block':'none';
+  if(targetObj){
+    G('prompt').innerText=targetObj.type=='door'?'[E] ВХОДНАЯ ДВЕРЬ':targetObj.type=='tv'?'[E] ТЕЛЕВИЗОР':targetObj.type=='basement'?'[E] ДВЕРЬ В ПОДВАЛ':`[E] ДОПРОСИТЬ: ${targetObj.data.name.toUpperCase()}`;
+  }
+  requestAnimationFrame(loop);
+}
+resetGame();
+loop();
+</script>
+</body>
+</html>
